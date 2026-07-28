@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Shadow Escape AI - Web Prototype</title>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #0b0c10;
+            font-family: 'Courier New', Courier, monospace;
+        }
+
+        #gameCanvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            pointer-events: none;
+            z-index: 10;
+        }
+
+        .bar-container {
+            width: 200px;
+            height: 20px;
+            background: #1f2833;
+            border: 2px solid #45a29e;
+            border-radius: 10px;
+            margin-bottom: 10px;
+            overflow: hidden;
+        }
+
+        #health-bar {
+            width: 100%;
+            height: 100%;
+            background: #ff5555;
+            transition: width 0.2s;
+        }
+
+        #stamina-bar {
+            width: 100%;
+            height: 100%;
+            background: #66fcf1;
+            transition: width 0.1s;
+        }
+
+        #controls-hint {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #c5c6c7;
+            font-size: 16px;
+            text-shadow: 0 0 5px #66fcf1;
+            pointer-events: none;
+            z-index: 10;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+    <div id="ui-layer">
+        <div class="bar-container"><div id="health-bar"></div></div>
+        <div class="bar-container"><div id="stamina-bar"></div></div>
+    </div>
+    <div id="controls-hint">
+        <h2 style="color: #66fcf1; margin-bottom: 5px;">Shadow Escape AI</h2>
+        WASD to Move | SHIFT to Run | CLICK to Shoot<br>
+        <i>Avoid the red vision cones!</i>
+    </div>
+    
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // Input Handling
+        const keys = { w: false, a: false, s: false, d: false, shift: false };
+        const mouse = { x: 0, y: 0, click: false };
+
+        window.addEventListener('keydown', (e) => {
+            if (e.key.toLowerCase() in keys) keys[e.key.toLowerCase()] = true;
+            if (e.key === 'Shift') keys.shift = true;
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if (e.key.toLowerCase() in keys) keys[e.key.toLowerCase()] = false;
+            if (e.key === 'Shift') keys.shift = false;
+        });
+
+        window.addEventListener('mousemove', (e) => {
+            mouse.x = e.clientX;
+            mouse.y = e.clientY;
+        });
+
+        window.addEventListener('mousedown', () => mouse.click = true);
+        window.addEventListener('mouseup', () => mouse.click = false);
+
+        // Game Entities
+        const player = {
+            x: canvas.width / 2,
+            y: canvas.height / 2,
+            radius: 12,
+            speed: 3,
+            runSpeed: 6,
+            stamina: 100,
+            color: '#66fcf1'
+        };
+
+        // Spawn enemies safely in the center
+        const enemies = [
+            { x: (canvas.width / 2) - 200, y: (canvas.height / 2) - 100, radius: 18, state: 'patrol', color: '#ff0044', viewAngle: 1.5, viewRadius: 250, angle: 0 },
+            { x: (canvas.width / 2) + 200, y: (canvas.height / 2) + 100, radius: 18, state: 'patrol', color: '#ff0044', viewAngle: 1.5, viewRadius: 250, angle: Math.PI }
+        ];
+
+        const projectiles = [];
+        let canShoot = true;
+
+        function update() {
+            // Player Movement & Stamina
+            let currentSpeed = player.speed;
+            let moving = false;
+
+            if (keys.shift && player.stamina > 0 && (keys.w || keys.a || keys.s || keys.d)) {
+                currentSpeed = player.runSpeed;
+                player.stamina -= 1;
+                moving = true;
+            } else if (player.stamina < 100 && !keys.shift) {
+                player.stamina += 0.5;
+            }
+
+            if (keys.w) { player.y -= currentSpeed; moving = true; }
+            if (keys.s) { player.y += currentSpeed; moving = true; }
+            if (keys.a) { player.x -= currentSpeed; moving = true; }
+            if (keys.d) { player.x += currentSpeed; moving = true; }
+
+            // Keep player on screen
+            player.x = Math.max(player.radius, Math.min(canvas.width - player.radius, player.x));
+            player.y = Math.max(player.radius, Math.min(canvas.height - player.radius, player.y));
+
+            document.getElementById('stamina-bar').style.width = player.stamina + '%';
+
+            // Shooting
+            if (mouse.click && canShoot) {
+                let angle = Math.atan2(mouse.y - player.y, mouse.x - player.x);
+                projectiles.push({
+                    x: player.x,
+                    y: player.y,
+                    vx: Math.cos(angle) * 10,
+                    vy: Math.sin(angle) * 10
+                });
+                canShoot = false;
+                setTimeout(() => canShoot = true, 300);
+            }
+
+            // Update Projectiles
+            for (let i = projectiles.length - 1; i >= 0; i--) {
+                let p = projectiles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                if (p.x < 0 || p.x > canvas.width || p.y < 0 || p.y > canvas.height) {
+                    projectiles.splice(i, 1);
+                }
+            }
+
+            // AI Logic
+            enemies.forEach(enemy => {
+                enemy.angle += 0.015; // Slow spin patrol
+
+                // Detection logic
+                let dx = player.x - enemy.x;
+                let dy = player.y - enemy.y;
+                let distance = Math.sqrt(dx*dx + dy*dy);
+                
+                if (distance < enemy.viewRadius) {
+                    let angleToPlayer = Math.atan2(dy, dx);
+                    // Normalize angles
+                    let diff = Math.atan2(Math.sin(angleToPlayer - enemy.angle), Math.cos(angleToPlayer - enemy.angle));
+                    if (Math.abs(diff) < enemy.viewAngle / 2) {
+                        enemy.state = 'chase';
+                        enemy.angle = angleToPlayer; // Lock on to player
+                        enemy.color = '#ff5555';
+                    } else {
+                        enemy.state = 'patrol';
+                        enemy.color = '#ff0044';
+                    }
+                } else {
+                    enemy.state = 'patrol';
+                    enemy.color = '#ff0044';
+                }
+            });
+        }
+
+        function drawGrid() {
+            ctx.strokeStyle = '#1f2833';
+            ctx.lineWidth = 1;
+            for (let x = 0; x < canvas.width; x += 50) {
+                ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
+            }
+            for (let y = 0; y < canvas.height; y += 50) {
+                ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
+            }
+        }
+
+        function drawVectorEnemy(enemy) {
+            ctx.save();
+            ctx.translate(enemy.x, enemy.y);
+            ctx.rotate(enemy.angle);
+
+            // Draw robotic body (hexagon)
+            ctx.beginPath();
+            for(let i=0; i<6; i++) {
+                ctx.lineTo(enemy.radius * Math.cos(i * Math.PI / 3), enemy.radius * Math.sin(i * Math.PI / 3));
+            }
+            ctx.closePath();
+            ctx.fillStyle = '#222';
+            ctx.fill();
+            ctx.strokeStyle = enemy.color;
+            ctx.lineWidth = 3;
+            ctx.stroke();
+
+            // Draw glowing "eye" in the direction it's facing
+            ctx.beginPath();
+            ctx.arc(enemy.radius * 0.5, 0, 5, 0, Math.PI * 2);
+            ctx.fillStyle = enemy.color;
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = enemy.color;
+            ctx.fill();
+            ctx.shadowBlur = 0;
+
+            ctx.restore();
+        }
+
+        function drawVectorPlayer(player) {
+            ctx.save();
+            ctx.translate(player.x, player.y);
+            let aimAngle = Math.atan2(mouse.y - player.y, mouse.x - player.x);
+            ctx.rotate(aimAngle);
+
+            // Draw sleek agent body
+            ctx.beginPath();
+            ctx.arc(0, 0, player.radius, 0, Math.PI * 2);
+            ctx.fillStyle = '#0b0c10';
+            ctx.fill();
+            ctx.strokeStyle = player.color;
+            ctx.lineWidth = 3;
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = player.color;
+            ctx.stroke();
+
+            // Draw weapon barrel
+            ctx.beginPath();
+            ctx.moveTo(player.radius, 0);
+            ctx.lineTo(player.radius + 10, 0);
+            ctx.lineWidth = 4;
+            ctx.stroke();
+            
+            ctx.shadowBlur = 0;
+            ctx.restore();
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            drawGrid();
+
+            // Draw Enemies and Vision Cones
+            enemies.forEach(enemy => {
+                // Vision Cone
+                ctx.beginPath();
+                ctx.moveTo(enemy.x, enemy.y);
+                ctx.arc(enemy.x, enemy.y, enemy.viewRadius, enemy.angle - enemy.viewAngle/2, enemy.angle + enemy.viewAngle/2);
+                ctx.fillStyle = enemy.state === 'chase' ? 'rgba(255, 0, 68, 0.3)' : 'rgba(255, 255, 255, 0.05)';
+                ctx.fill();
+
+                // Draw cool vector enemy
+                drawVectorEnemy(enemy);
+            });
+
+            // Draw Projectiles
+            ctx.fillStyle = '#66fcf1';
+            projectiles.forEach(p => {
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+                ctx.shadowBlur = 5;
+                ctx.shadowColor = '#66fcf1';
+                ctx.fill();
+                ctx.shadowBlur = 0;
+            });
+
+            // Draw Player
+            drawVectorPlayer(player);
+        }
+
+        function loop() {
+            update();
+            draw();
+            requestAnimationFrame(loop);
+        }
+
+        // Start game
+        loop();
+    </script>
+</body>
+</html>
